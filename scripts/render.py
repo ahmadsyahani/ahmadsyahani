@@ -46,8 +46,8 @@ if '--refresh' in __import__('sys').argv:
 profile = json.loads((DATA / 'profile.json').read_text(encoding='utf-8-sig'))
 repos = json.loads((DATA / 'repos.json').read_text(encoding='utf-8-sig'))
 calendar = (DATA / 'contributions.html').read_text(encoding='utf-8-sig')
-PAPER, INK, BLUE = '#f6f5ef', '#23392e', '#436550'
-MUTED = '#58665b'
+PAPER, INK, BLUE = '#f3f4f7', '#192234', '#234dc4'
+MUTED = '#526075'
 FONT = ROOT / 'fonts' / 'GoogleSansFlex.ttf'
 MOTION_CSS = '''
 @keyframes scan{from{opacity:.12;clip-path:inset(0 100% 0 0)}to{opacity:1;clip-path:inset(0)}}
@@ -159,7 +159,7 @@ active = sum(d[1] > 0 for d in days)
 lead = (dt.date.fromisoformat(days[0][0]).weekday()+1)%7
 by_name = {r['name']: r for r in repos}
 selected = ['ShipX-Delivery', 'Nexa', 'ahmadsyahani.app']
-colors = ['#dce2d6', '#bdcfb4', '#8eac87', '#64815e', '#3f614b']
+colors = ['#dce3ee', '#afc4fc', '#7999f0', '#4773e3', '#234dc4']
 stats = summarize_activity(days, dt.datetime.now(dt.timezone.utc).date())
 months = stats['months']
 best = stats['best_day']
@@ -174,15 +174,19 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
         hero += text(pad, 279, profile['location'], 15, MUTED)
         hero += text(pad, 313, 'PHP / TypeScript / Dart', 15, BLUE)
     else:
-        hero = text(pad, 115, 'Ahmad Syahani.', 55, weight=600)
-        hero += text(pad, 161, 'Frontend & full-stack development', 23)
-        hero += text(pad, 213, profile['location'], 17, MUTED)
-        hero += text(pad, 251, 'PHP / TypeScript / Dart', 17, BLUE)
-        hero += text(pad, 289, 'ahmadsyahani.app', 16, MUTED)
-        hero += f'<g transform="translate(568 30) scale(.79)">{portrait}</g>'
-    card('hero'+suffix, 370 if mobile else 360, hero, width)
+        hero = '<circle cx="49" cy="49" r="5" fill="#234dc4"/>'
+        hero += text(64, 54, 'FRONTEND & FULL-STACK DEVELOPER', 13, BLUE, weight=600)
+        hero += text(pad, 139, 'Ahmad', 76, weight=600)
+        hero += text(pad, 224, 'Syahani', 76, weight=600)
+        hero += text(pad, 279, 'Web and mobile projects', 24)
+        hero += text(pad, 310, f"From {profile['location']}", 19, MUTED)
+        hero += text(pad, 370, 'ahmadsyahani.app', 17, BLUE, weight=600)
+        hero += f'<g transform="translate(500 39) scale(1.04)">{portrait}</g>'
+    card('hero'+suffix, 370 if mobile else 430, hero, width)
 
-    graph = text(pad, 58, 'Little by little.', 29 if mobile else 32, weight=600)
+    graph = text(pad, 58, 'Every day in blue.', 29 if mobile else 32, weight=600)
+    if not mobile:
+        graph += text(width-pad-122, 58, 'REFRESHED DAILY', 12, MUTED, weight=600)
     graph += motion(text(pad, 88, f'{total:,} contributions this year', 16, MUTED), delay=.4)
     step = (width-pad*2)/54
     cell = step*.76
@@ -216,7 +220,7 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
     for i,(month,count) in enumerate(months):
         bar_h = max(3, count/maximum*chart_h)
         peak = count > 0 and count == stats['peak_month']
-        fill = '#66823e' if peak else '#75866c' if i == 11 else INK
+        fill = BLUE if peak else '#68748a' if i == 11 else INK
         x = chart_x+i*bar_step
         y = chart_y+chart_h-bar_h
         activity += f'<rect class="bar" data-month="{month}" data-count="{count}" data-peak="{str(peak).lower()}" style="animation-delay:{.5+i*.075:.3f}s" x="{x:.2f}" y="{y:.2f}" width="{bar_step-8:.2f}" height="{bar_h:.2f}" rx="3" fill="{fill}"><title>{month}: {count} contributions{" (highest month)" if peak else ""}</title></rect>'
@@ -253,8 +257,8 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
     column = width/3
     for i,(name,label,headline,description,color,foreground) in enumerate([
         ('build','BUILD','Web','PHP / TypeScript',BLUE,'#ffffff'),
-        ('mobile','MOBILE','Apps','Dart projects','#e7ecdf',INK),
-        ('code','EXPLORE',str(profile['public_repos']),'Public repositories',PAPER,INK),
+        ('mobile','MOBILE','Apps','Dart projects','#a52b38','#ffffff'),
+        ('code','EXPLORE',str(profile['public_repos']),'Public repositories','#f2cc68',INK),
     ]):
         inset = 12 if mobile else 25
         left, right = [(0,10),(5,5),(10,0)][i]
@@ -265,7 +269,8 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
             body += text(inset, (117 if mobile else 146)+line_index*19, line, 12 if mobile else 16, foreground)
         card(name+suffix, 190 if mobile else 214, body, column, color, left, right, delay=.25+i*.13)
 
-    heading = text(0, 43, 'On my workbench.', 29 if mobile else 34, weight=600)
+    heading = '<style>@media(prefers-color-scheme:dark){.projects-heading g{fill:#e6edf3}}</style>'
+    heading += '<g class="projects-heading">' + text(0, 43, 'What I’m building', 29 if mobile else 34, weight=600) + '</g>'
     card('projects-title'+suffix, 83, heading, width, 'none')
     for i,name in enumerate(selected):
         repo = by_name[name]
@@ -294,18 +299,18 @@ def picture(name, alt, link=None, width='100%', newline=True):
     return value+('<br>\n' if newline else '')
 
 
-readme = '<p align="right"><a href="./STATIC.md">Pause animations / Static view</a></p>\n\n<div align="center">\n'
+readme = '<div align="center">\n'
 readme += picture('hero', 'Ahmad Syahani. Frontend and full-stack development in Surabaya. ASCII portrait from my GitHub avatar.', 'https://ahmadsyahani.app')
-readme += picture('heatmap', f'Little by little. {total} GitHub contributions and {active} active days.', f'https://github.com/{USER}?tab=overview')
+readme += picture('heatmap', f'Every day in blue. {total} GitHub contributions and {active} active days.', f'https://github.com/{USER}?tab=overview')
 readme += picture('activity', f"Last 12 calendar months: {stats['total']} contributions. Current / longest streak: {stats['current_streak']} / {stats['longest_streak']} days. Active contribution days: {stats['active']} / {stats['days']}. Busiest day: {best} contributions. Highest month highlighted.")
 for name,alt,link in [('build','Web development: PHP and TypeScript',f'https://github.com/{USER}?tab=repositories'),('mobile','Mobile development: Dart',f'https://github.com/{USER}/Nexa'),('code',f'{profile["public_repos"]} public repositories',f'https://github.com/{USER}?tab=repositories')]:
     readme += picture(name, alt, link, '33.333%', False)
 readme += '<br>\n'
-readme += picture('projects-title', 'On my workbench. Selected repositories.')
+readme += picture('projects-title', 'What I’m building. Selected repositories.')
 for name in selected:
     readme += picture('repo-'+name, name+' repository', f'https://github.com/{USER}/{name}', '33.333%', False)
 readme += '\n'
-readme += '\n</div>\n\n<p align="center"><a href="https://ahmadsyahani.app">Website</a> &nbsp;/&nbsp; <a href="https://github.com/ahmadsyahani">GitHub</a></p>\n'
+readme += '\n</div>\n\n<p align="center"><a href="https://ahmadsyahani.app">Website</a> &nbsp;/&nbsp; <a href="https://github.com/ahmadsyahani">GitHub</a> &nbsp;/&nbsp; <a href="./STATIC.md">Pause animations / Static view</a></p>\n'
 (ROOT / 'README.md').write_text(readme, encoding='utf-8')
 static_readme = readme.replace('./STATIC.md', './README.md').replace('Pause animations / Static view', 'Resume animations').replace('./cards/', './cards/static/')
 (ROOT / 'STATIC.md').write_text(static_readme, encoding='utf-8')
