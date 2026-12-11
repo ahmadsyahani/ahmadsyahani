@@ -55,12 +55,18 @@ MOTION_CSS = '''
 @keyframes bar{0%{opacity:.25;transform:scaleY(.025)}18%,100%{opacity:1;transform:scaleY(1)}}
 @keyframes arrive{from{opacity:.35;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 @keyframes ink{from{opacity:.3}to{opacity:1}}
+@keyframes count-frame{from{visibility:visible}to{visibility:hidden}}
+@keyframes count-final{from{visibility:hidden}to{visibility:visible}}
 .ascii-row{animation:scan .28s ease-out both;transform-box:fill-box}
 .cell{transform-box:fill-box;transform-origin:center;animation:cell 7s cubic-bezier(.16,1,.3,1) infinite both}
 .bar{transform-box:fill-box;transform-origin:center bottom;animation:bar 7s cubic-bezier(.16,1,.3,1) infinite both}
 .card-in{animation:arrive .7s cubic-bezier(.16,1,.3,1) both}
 .ink{animation:ink .65s ease-out both}
 @media(prefers-reduced-motion:reduce){.ascii-row,.cell,.bar,.card-in,.ink{animation:none!important;opacity:1!important;transform:none!important;clip-path:none!important}}
+@media(prefers-reduced-motion:no-preference){
+    .count-frame{animation:count-frame .08s steps(1,end)}
+    .count-final{animation:count-final .96s steps(1,end) both}
+}
 '''
 
 
@@ -95,6 +101,21 @@ def text(x, y, value, size=16, color=INK, family=None, extra='', weight=400):
             parts.append(f'<path transform="translate({cursor} 0)" d="{path}"/>')
         cursor += advance
     return f'<g aria-label="{html.escape(str(value), quote=True)}" fill="{color}" transform="translate({x} {y}) scale({scale} {-scale})">{"".join(parts)}</g>'
+
+
+def count_up(x, y, values, size, color=INK, weight=600, suffix='', delay=.4):
+    def label(numbers):
+        return ' / '.join(f'{number:,}' for number in numbers) + suffix
+
+    final = text(x, y, label(values), size, color, weight=weight)
+    if not any(values):
+        return final
+    frames = []
+    for step in range(12):
+        numbers = [round(value * step / 12) for value in values]
+        frame = text(x, y, label(numbers), size, color, weight=weight)
+        frames.append(f'<g class="count-frame" aria-hidden="true" visibility="hidden" style="animation-delay:{delay+step*.08:.2f}s">{frame}</g>')
+    return ''.join(frames) + f'<g class="count-final" style="animation-delay:{delay:.2f}s">{final}</g>'
 
 
 def card(name, height, body, width=880, background=PAPER, left=0, right=0, delay=None):
@@ -163,6 +184,8 @@ colors = ['#dce3ee', '#afc4fc', '#7999f0', '#4773e3', '#234dc4']
 stats = summarize_activity(days, dt.datetime.now(dt.timezone.utc).date())
 months = stats['months']
 best = stats['best_day']
+web_repos = sum(repo.get('language') in ('PHP', 'TypeScript') for repo in repos)
+dart_repos = sum(repo.get('language') == 'Dart' for repo in repos)
 for width, suffix in [(880, ''), (440, '-mobile')]:
     mobile = bool(suffix)
     pad = 28 if mobile else 44
@@ -187,7 +210,7 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
     graph = text(pad, 58, 'Every day in blue.', 29 if mobile else 32, weight=600)
     if not mobile:
         graph += text(width-pad-122, 58, 'REFRESHED DAILY', 12, MUTED, weight=600)
-    graph += motion(text(pad, 88, f'{total:,} contributions this year', 16, MUTED), delay=.4)
+    graph += count_up(pad, 88, (total,), 16, MUTED, weight=400, suffix=' contributions this year')
     step = (width-pad*2)/54
     cell = step*.76
     top = 117
@@ -211,7 +234,7 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
     card('heatmap'+suffix, int(legend_y+58), graph, width)
 
     activity = text(pad, 51, 'The daily rhythm.', 22, weight=600)
-    activity += text(pad, 100, f"{stats['total']:,} contributions", 32 if mobile else 40, weight=600)
+    activity += count_up(pad, 100, (stats['total'],), 32 if mobile else 40, suffix=' contributions')
     activity += text(pad, 128, 'Last 12 calendar months', 13, MUTED)
     chart_x, chart_y = pad, 162
     chart_w, chart_h = (width-pad*2, 122) if mobile else (548, 124)
@@ -228,25 +251,25 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
         if peak:
             label = f'{count:,}'
             label_width = sum(glyph_path(600, char)[1] for char in label)*13/font_instance(600)['head'].unitsPerEm
-            activity += text(x+(bar_step-8-label_width)/2, y-10, label, 13, BLUE, weight=600)
+            activity += count_up(x+(bar_step-8-label_width)/2, y-10, (count,), 13, BLUE, delay=.5+i*.075)
     activity += text(pad, 330, f"{stats['start']} to {stats['end']}", 11, MUTED)
     if mobile:
-        metrics = [(f"{stats['current_streak']} / {stats['longest_streak']}", 'current / longest', 'streak days'),
-                   (f"{stats['active']} / {stats['days']}", 'active / total', 'contribution days'),
-                   (str(best), 'contributions on', 'the busiest day')]
+        metrics = [((stats['current_streak'], stats['longest_streak']), 'current / longest', 'streak days'),
+                   ((stats['active'], stats['days']), 'active / total', 'contribution days'),
+                   ((best,), 'contributions on', 'the busiest day')]
         activity += f'<path d="M{pad} 349H{width-pad}" stroke="{colors[0]}"/>'
         for i,(value,label,unit) in enumerate(metrics):
             x = pad+i*(width-pad*2)/3
-            activity += text(x, 390, value, 25, weight=600)
+            activity += count_up(x, 390, value, 25, delay=.5+i*.1)
             activity += text(x, 416, label, 12, MUTED)
             activity += text(x, 435, unit, 12, MUTED)
     else:
-        metrics = [(f"{stats['current_streak']} / {stats['longest_streak']}", 'current / longest streak', 'days'),
-                   (f"{stats['active']} / {stats['days']}", 'active contribution days', ''),
-                   (str(best), 'on the busiest day', 'contributions')]
+        metrics = [((stats['current_streak'], stats['longest_streak']), 'current / longest streak', 'days'),
+                   ((stats['active'], stats['days']), 'active contribution days', ''),
+                   ((best,), 'on the busiest day', 'contributions')]
         for i,(value,label,unit) in enumerate(metrics):
             y = 83+i*96
-            activity += text(662, y, value, 32, weight=600)
+            activity += count_up(662, y, value, 32, delay=.5+i*.1)
             activity += text(662, y+26, label, 13, MUTED)
             if unit:
                 activity += text(662, y+44, unit, 11, MUTED)
@@ -256,14 +279,14 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
 
     column = width/3
     for i,(name,label,headline,description,color,foreground) in enumerate([
-        ('build','BUILD','Web','PHP / TypeScript',BLUE,'#ffffff'),
-        ('mobile','MOBILE','Apps','Dart projects','#a52b38','#ffffff'),
-        ('code','EXPLORE',str(profile['public_repos']),'Public repositories','#f2cc68',INK),
+        ('build','BUILD',web_repos,'PHP / TypeScript repos',BLUE,'#ffffff'),
+        ('mobile','MOBILE',dart_repos,'Dart repos','#a52b38','#ffffff'),
+        ('code','EXPLORE',profile['public_repos'],'Public repositories','#f2cc68',INK),
     ]):
         inset = 12 if mobile else 25
         left, right = [(0,10),(5,5),(10,0)][i]
         body = text(inset, 34 if mobile else 40, label, 11 if mobile else 12, foreground, weight=600)
-        body += text(inset, 83 if mobile else 107, headline, 30 if mobile else 48, foreground, weight=600)
+        body += count_up(inset, 83 if mobile else 107, (headline,), 30 if mobile else 48, foreground, delay=.45+i*.13)
         labels = textwrap.wrap(description, 13) if mobile else [description]
         for line_index,line in enumerate(labels):
             body += text(inset, (117 if mobile else 146)+line_index*19, line, 12 if mobile else 16, foreground)
@@ -303,7 +326,7 @@ readme = '<div align="center">\n'
 readme += picture('hero', 'Ahmad Syahani. Frontend and full-stack development in Surabaya. ASCII portrait from my GitHub avatar.', 'https://ahmadsyahani.app')
 readme += picture('heatmap', f'Every day in blue. {total} GitHub contributions and {active} active days.', f'https://github.com/{USER}?tab=overview')
 readme += picture('activity', f"Last 12 calendar months: {stats['total']} contributions. Current / longest streak: {stats['current_streak']} / {stats['longest_streak']} days. Active contribution days: {stats['active']} / {stats['days']}. Busiest day: {best} contributions. Highest month highlighted.")
-for name,alt,link in [('build','Web development: PHP and TypeScript',f'https://github.com/{USER}?tab=repositories'),('mobile','Mobile development: Dart',f'https://github.com/{USER}/Nexa'),('code',f'{profile["public_repos"]} public repositories',f'https://github.com/{USER}?tab=repositories')]:
+for name,alt,link in [('build',f'{web_repos} PHP or TypeScript repositories',f'https://github.com/{USER}?tab=repositories'),('mobile',f'{dart_repos} Dart repositories',f'https://github.com/{USER}/Nexa'),('code',f'{profile["public_repos"]} public repositories',f'https://github.com/{USER}?tab=repositories')]:
     readme += picture(name, alt, link, '33.333%', False)
 readme += '<br>\n'
 readme += picture('projects-title', 'What I’m building. Selected repositories.')
