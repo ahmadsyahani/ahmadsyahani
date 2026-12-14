@@ -50,23 +50,37 @@ MUTED = '#526075'
 FONT = ROOT / 'fonts' / 'GoogleSansFlex.ttf'
 MOTION_CSS = '''
 @keyframes scan{from{opacity:.12;clip-path:inset(0 100% 0 0)}to{opacity:1;clip-path:inset(0)}}
-@keyframes cell{0%{opacity:.12;transform:scale(.3)}9%,100%{opacity:1;transform:scale(1)}}
-@keyframes bar{0%{opacity:.25;transform:scaleY(.025)}18%,100%{opacity:1;transform:scaleY(1)}}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}}
 @keyframes count-frame{from{visibility:visible}to{visibility:hidden}}
 @keyframes count-final{from{visibility:hidden}to{visibility:visible}}
 .ascii-row{animation:scan .28s ease-out both;transform-box:fill-box}
-.cell{transform-box:fill-box;transform-origin:center;animation:cell 7s cubic-bezier(.16,1,.3,1) infinite both}
-.bar{transform-box:fill-box;transform-origin:center bottom;animation:bar 7s cubic-bezier(.16,1,.3,1) infinite both}
-@media(prefers-reduced-motion:reduce){.ascii-row,.cell,.bar{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.ascii-row{animation:none!important}}
 @media(prefers-reduced-motion:no-preference){
+    .rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}
     .count-frame{animation:count-frame steps(1,end)}
     .count-final{animation:count-final steps(1,end) both}
 }
 '''
 
+CHART_CSS = '''
+@keyframes fade{from{opacity:0}}
+@keyframes cell{
+  0%{opacity:0;transform:scale(.3)}
+  4%{opacity:1;transform:scale(1.15)}
+  5.72%,100%{opacity:1;transform:none}
+}
+@keyframes bar{0%{transform:scaleY(0)}11.43%,100%{transform:scaleY(1)}}
+@keyframes peak{0%{opacity:0;transform:scale(.5)}6%,100%{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){
+  .fade{animation:fade .9s ease-out both}
+  .cell,.peak{transform-box:fill-box;transform-origin:center;animation:cell 7s ease-out infinite both}
+  .bar{transform-box:fill-box;transform-origin:center bottom;animation:bar 7s cubic-bezier(.2,.7,.2,1) infinite both}
+  .peak{animation-name:peak}
+}
+'''
+
 # Timing follows AVIVASHISHTA29's three tiles, heading and project row.
 ROW_CSS = '''
-@keyframes rise{from{opacity:0;transform:translateY(16px)}}
 @keyframes bounce{
   0%{opacity:0;transform:translateY(90px) scale(.6) rotate(-9deg)}
   55%{opacity:1;transform:translateY(-10px) scale(1.05) rotate(2deg)}
@@ -81,7 +95,6 @@ ROW_CSS = '''
 @keyframes shine{0%{transform:translateX(-260px) skewX(-20deg)}22%,100%{transform:translateX(420px) skewX(-20deg)}}
 @keyframes ripple{from{opacity:.7;transform:scale(.2)}to{opacity:0;transform:scale(2.4)}}
 @media(prefers-reduced-motion:no-preference){
-  .rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}
   .tile{transform-box:fill-box;transform-origin:50% 60%;animation:bounce 1.1s cubic-bezier(.2,.8,.2,1) both}
   .slide{animation:slide .6s cubic-bezier(.2,.7,.2,1) both}
   .arrow{animation:arrow .7s cubic-bezier(.2,.7,.2,1) both}
@@ -214,8 +227,11 @@ for attrs in re.findall(r'<td\b([^>]*)>', calendar):
     days.append((values['data-date'], count, int(values['data-level'])))
 days.sort()
 assert len(days) >= 350 and len({d[0] for d in days}) == len(days), 'Incomplete calendar'
-total = sum(d[1] for d in days)
-active = sum(d[1] > 0 for d in days)
+stats = summarize_activity(days, dt.datetime.now(dt.timezone.utc).date())
+days = [day for day in days if stats['start'] <= day[0] <= stats['end']]
+total, active = stats['total'], stats['active']
+assert len(days) == (dt.date.fromisoformat(stats['end']) - dt.date.fromisoformat(stats['start'])).days + 1, 'Missing contribution days'
+assert sum(day[1] for day in days) == total == sum(n for _, n in stats['months'])
 lead = (dt.date.fromisoformat(days[0][0]).weekday()+1)%7
 by_name = {r['name']: r for r in repos}
 selected = {
@@ -223,8 +239,7 @@ selected = {
     'Nexa': ('Nexa', ['Open campus portals and keep', 'class notes offline in one', 'Flutter app.'], ['Campus portals', 'and offline notes']),
     'ahmadsyahani.app': ('Website', ['My personal website, built with', 'Next.js and TypeScript.'], ['My personal', 'Next.js site']),
 }
-colors = ['#dce3ee', '#afc4fc', '#7999f0', '#4773e3', '#234dc4']
-stats = summarize_activity(days, dt.datetime.now(dt.timezone.utc).date())
+colors = ['#dfe4ed', '#b9c9ff', '#819dff', '#4267ff', '#1839c6']
 months = stats['months']
 best = stats['best_day']
 languages = Counter(repo['language'] for repo in repos if repo['language'])
@@ -257,75 +272,87 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
         hero += f'<g transform="translate(500 39) scale(1.04)">{portrait}</g>'
     card('hero'+suffix, 370 if mobile else 430, hero, width)
 
-    graph = text(pad, 58, 'Every day in blue.', 29 if mobile else 32, weight=600)
-    if not mobile:
-        graph += text(width-pad-122, 58, 'REFRESHED DAILY', 12, MUTED, weight=600)
-    graph += count_up(pad, 88, (total,), 16, MUTED, weight=400, suffix=' contributions this year')
-    step = (width-pad*2)/54
-    cell = step*.76
-    top = 117
-    month_labels = []
+    # Place the month labels and the legend on separate lines, even in a short final month.
+    size = 29 if mobile else 34
+    title = text(pad, 56, 'Every day,', size)
+    title += text(pad+advance('Every day, ', size), 56, 'in blue', size, accents[0], italic=True)
+    graph = motion(title, 'rise', .8)
+    columns = (lead + len(days) + 6) // 7
+    step = (width-2*pad) / (columns-.2)
+    cell = step * .8
+    top = 84
+    baseline = top + 7*step + 22
+    labels = ''
     for i, (date, count, level) in enumerate(days):
         col, row = divmod(i+lead, 7)
-        graph += f'<rect class="cell" style="animation-delay:{.25+col*.027+row*.024:.3f}s" x="{pad+col*step:.2f}" y="{top+row*step:.2f}" width="{cell:.2f}" height="{cell:.2f}" rx="{cell*.2:.2f}" fill="{colors[level]}"><title>{date}: {count} contributions</title></rect>'
+        x = pad + col*step
+        graph += f'<rect class="cell" style="animation-delay:{1+col*.03+row*.02:.2f}s" x="{x:.2f}" y="{top+row*step:.2f}" width="{cell:.2f}" height="{cell:.2f}" rx="{cell*.23:.2f}" fill="{colors[level]}"><title>{date}: {count} contributions</title></rect>'
         if date.endswith('-01'):
-            month_labels.append((col, dt.date.fromisoformat(date).strftime('%b')))
-    baseline = top+7*step+28
+            month = dt.date.fromisoformat(date).strftime('%b')
+            labels += text(x-5 if mobile else x, baseline, month, 11 if mobile else 12, MUTED)
+    legend_y = baseline + 36
     legend_x = width-pad-142
-    for col,label in month_labels:
-        x = pad+col*step
-        if mobile or x+24 < legend_x-16:
-            graph += text(x, baseline, label, 10 if mobile else 12, MUTED)
-    legend_y = baseline+31 if mobile else baseline
-    graph += text(legend_x, legend_y, 'Less', 11, MUTED)
-    for i,color in enumerate(colors):
-        graph += f'<rect class="legend-swatch" x="{legend_x+32+i*15}" y="{legend_y-11}" width="12" height="12" rx="2" fill="{color}"/>'
-    graph += text(legend_x+112, legend_y, 'More', 11, MUTED)
-    card('heatmap'+suffix, int(legend_y+58), graph, width)
+    labels += f'<circle cx="{pad+4}" cy="{legend_y-4}" r="4" fill="{accents[0]}"/>'
+    labels += text(pad+16, legend_y, 'REFRESHED DAILY', 11, MUTED, weight=600)
+    labels += text(legend_x, legend_y, 'Less', 12, MUTED)
+    for i, color in enumerate(colors):
+        labels += f'<rect class="legend-swatch" x="{legend_x+32+i*15}" y="{legend_y-11}" width="12" height="12" rx="2.5" fill="{color}"/>'
+    labels += text(legend_x+112, legend_y, 'More', 12, MUTED)
+    graph += motion(labels, 'fade', 2.4)
+    card('heatmap'+suffix, round(legend_y+50), graph, width, css=CHART_CSS)
 
-    activity = text(pad, 51, 'The daily rhythm.', 22, weight=600)
-    activity += count_up(pad, 100, (stats['total'],), 32 if mobile else 40, suffix=' contributions')
-    activity += text(pad, 128, 'Last 12 calendar months', 13, MUTED)
-    chart_x, chart_y = pad, 162
-    chart_w, chart_h = (width-pad*2, 122) if mobile else (548, 124)
-    bar_step = chart_w/12
+    activity = motion(text(pad, 49, 'THE LAST 12 MONTHS ON GITHUB', 12, MUTED, weight=600), 'fade', 1.9)
+    size = min(34 if mobile else 46, (width-2*pad if mobile else 540) / advance(f"{total:,} contributions", 1))
+    headline = count_up(pad, 103, (total,), size, weight=400, delay=2)
+    headline += text(pad+advance(f'{total:,} ', size), 103, 'contributions', size, italic=True)
+    activity += motion(headline, 'rise', 2)
+    chart_w, chart_h = (width-pad*2, 110) if mobile else (552, 136)
+    base = 150 + chart_h
+    gap = 6 if mobile else 10
+    bar_step = (chart_w+gap)/12
+    bar_width = bar_step-gap
     maximum = max(1, stats['peak_month'])
-    for i,(month,count) in enumerate(months):
+    for i, (month, count) in enumerate(months):
         bar_h = max(3, count/maximum*chart_h)
         peak = count > 0 and count == stats['peak_month']
-        fill = BLUE if peak else '#68748a' if i == 11 else INK
-        x = chart_x+i*bar_step
-        y = chart_y+chart_h-bar_h
-        activity += f'<rect class="bar" data-month="{month}" data-count="{count}" data-peak="{str(peak).lower()}" style="animation-delay:{.5+i*.075:.3f}s" x="{x:.2f}" y="{y:.2f}" width="{bar_step-8:.2f}" height="{bar_h:.2f}" rx="3" fill="{fill}"><title>{month}: {count} contributions{" (highest month)" if peak else ""}</title></rect>'
-        activity += text(x, chart_y+chart_h+22, dt.date.fromisoformat(month+'-01').strftime('%b'), 10 if mobile else 12, BLUE if peak else MUTED, weight=600 if peak else 400)
+        fill = accents[0] if peak else '#aab1bf' if i == 11 else INK
+        x = pad+i*bar_step
+        y = base-bar_h
+        delay = 2.2+i*.07
+        activity += f'<rect class="bar" data-month="{month}" data-count="{count}" data-peak="{str(peak).lower()}" style="animation-delay:{delay:.2f}s" x="{x:.2f}" y="{y:.2f}" width="{bar_width:.2f}" height="{bar_h:.2f}" rx="4" fill="{fill}"><title>{month}: {count} contributions{" (highest month)" if peak else ""}</title></rect>'
+        label = dt.date.fromisoformat(month+'-01').strftime('%b')
+        weight = 600 if peak else 400
+        center = x + bar_width/2
+        caption = text(center-advance(label, 12, weight)/2, base+23, label, 12, BLUE if peak else MUTED, weight=weight)
+        activity += motion(caption, 'fade', delay)
         if peak:
             label = f'{count:,}'
-            label_width = advance(label, 13, 600)
-            activity += count_up(x+(bar_step-8-label_width)/2, y-10, (count,), 13, BLUE, delay=.5+i*.075)
-    activity += text(pad, 330, f"{stats['start']} to {stats['end']}", 11, MUTED)
+            number = count_up(center-advance(label, 13, 600)/2, y-10, (count,), 13, BLUE, delay=delay)
+            activity += motion(number, 'peak', delay+.76)
+
+    streak = stats['current_streak']
+    longest = stats['longest_streak']
+    metrics = [
+        ((streak,), ' day' if streak == 1 else ' days', 'Current streak', f"Best {longest} day" + ('' if longest == 1 else 's')),
+        ((active, stats['days']), '', 'Days with', 'contributions'),
+        ((best,), '', 'Contributions on', 'the busiest day'),
+    ]
     if mobile:
-        metrics = [((stats['current_streak'], stats['longest_streak']), 'current / longest', 'streak days'),
-                   ((stats['active'], stats['days']), 'active / total', 'contribution days'),
-                   ((best,), 'contributions on', 'the busiest day')]
-        activity += f'<path d="M{pad} 349H{width-pad}" stroke="{colors[0]}"/>'
-        for i,(value,label,unit) in enumerate(metrics):
-            x = pad+i*(width-pad*2)/3
-            activity += count_up(x, 390, value, 25, delay=.5+i*.1)
-            activity += text(x, 416, label, 12, MUTED)
-            activity += text(x, 435, unit, 12, MUTED)
-    else:
-        metrics = [((stats['current_streak'], stats['longest_streak']), 'current / longest streak', 'days'),
-                   ((stats['active'], stats['days']), 'active contribution days', ''),
-                   ((best,), 'on the busiest day', 'contributions')]
-        for i,(value,label,unit) in enumerate(metrics):
-            y = 83+i*96
-            activity += count_up(662, y, value, 32, delay=.5+i*.1)
-            activity += text(662, y+26, label, 13, MUTED)
-            if unit:
-                activity += text(662, y+44, unit, 11, MUTED)
+        activity += f'<path d="M{pad} 306H{width-pad}" stroke="#d6dbe4"/>'
+    for i, (values, unit, label, detail) in enumerate(metrics):
+        x = pad+i*132 if mobile else 642
+        y = 352 if mobile else 80+i*94
+        delay = 2.6+i*.15
+        metric = count_up(x, y, values, 23 if mobile else 34, weight=400, suffix=unit, delay=delay)
+        if mobile:
+            metric += text(x, y+24, label, 13, MUTED) + text(x, y+42, detail, 13, MUTED)
+        else:
+            caption = label + ('  ·  ' if i == 0 else ' ') + detail
+            metric += text(x, y+25, caption, 13, MUTED)
             if i < 2:
-                activity += '<path d="M662 '+str(y+56)+'H836" stroke="'+colors[0]+'"/>'
-    card('activity'+suffix, 489 if mobile else 383, activity, width)
+                metric += f'<path d="M{x} {y+45}H{width-pad}" stroke="#d6dbe4"/>'
+        activity += motion(metric, 'rise', delay)
+    card('activity'+suffix, 447 if mobile else 359, activity, width, css=CHART_CSS)
 
     column = width / 3
     gutter = 6 if mobile else 12
@@ -401,7 +428,7 @@ def picture(name, alt, link=None, width='100%', newline=True):
 
 readme = '<div align="center">\n'
 readme += picture('hero', 'Ahmad Syahani. Frontend and full-stack development in Surabaya. ASCII portrait from my GitHub avatar.', 'https://ahmadsyahani.app')
-readme += picture('heatmap', f'Every day in blue. {total} GitHub contributions and {active} active days.', f'https://github.com/{USER}?tab=overview')
+readme += picture('heatmap', f'Every day, in blue. Daily contributions over the last 12 calendar months. {active} active days. Darker blue indicates more contributions.', f'https://github.com/{USER}?tab=overview')
 readme += picture('activity', f"Last 12 calendar months: {stats['total']} contributions. Current / longest streak: {stats['current_streak']} / {stats['longest_streak']} days. Active contribution days: {stats['active']} / {stats['days']}. Busiest day: {best} contributions. Highest month highlighted.")
 for name,alt,link in [('build',f'{web_repos} PHP or TypeScript repositories',f'https://github.com/{USER}?tab=repositories'),('mobile',f'{dart_repos} Dart repositories',f'https://github.com/{USER}/Nexa'),('code',f'{profile["public_repos"]} public repositories',f'https://github.com/{USER}?tab=repositories')]:
     readme += picture(name, alt, link, '33.333%', False)
