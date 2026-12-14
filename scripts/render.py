@@ -111,14 +111,17 @@ def motion(content, kind, delay):
 
 
 @lru_cache(maxsize=8)
-def font_instance(weight, italic=False):
+def font_instance(weight, family=None):
+    if family in ('serif', 'serif-italic'):
+        style = 'Italic' if family == 'serif-italic' else 'Regular'
+        return TTFont(FONT.parent / 'InstrumentSerif' / f'InstrumentSerif-{style}.ttf')
     font = TTFont(FONT)
-    return instantiateVariableFont(font, {'wght': weight, 'wdth': 100, 'opsz': 24, 'slnt': -10 if italic else 0, 'ROND': 25})
+    return instantiateVariableFont(font, {'wght': weight, 'wdth': 100, 'opsz': 24, 'slnt': 0, 'ROND': 25})
 
 
 @lru_cache(maxsize=4096)
-def glyph_path(weight, character, italic=False):
-    font = font_instance(weight, italic)
+def glyph_path(weight, character, family=None):
+    font = font_instance(weight, family)
     name = font.getBestCmap().get(ord(character), '.notdef')
     glyphs = font.getGlyphSet()
     pen = SVGPathPen(glyphs)
@@ -126,34 +129,37 @@ def glyph_path(weight, character, italic=False):
     return pen.getCommands(), font['hmtx'][name][0]
 
 
-def text(x, y, value, size=16, color=INK, family=None, extra='', weight=400, italic=False):
+def text(x, y, value, size=16, color=INK, family=None, extra='', weight=400):
     if family == 'monospace':
         return f'<text x="{x}" y="{y}" font-family="Consolas, monospace" font-size="{size}" fill="{color}" {extra}>{html.escape(str(value))}</text>'
-    scale = size / font_instance(weight)['head'].unitsPerEm
+    scale = size / font_instance(weight, family)['head'].unitsPerEm
     cursor, parts = 0, []
     for character in str(value):
-        path, advance = glyph_path(weight, character, italic)
+        path, advance = glyph_path(weight, character, family)
         if path:
             parts.append(f'<path transform="translate({cursor} 0)" d="{path}"/>')
         cursor += advance
     return f'<g aria-label="{html.escape(str(value), quote=True)}" fill="{color}" transform="translate({x} {y}) scale({scale} {-scale})">{"".join(parts)}</g>'
 
 
-def advance(value, size, weight=400):
-    return sum(glyph_path(weight, char)[1] for char in value) * size / font_instance(weight)['head'].unitsPerEm
+def advance(value, size, weight=400, family=None):
+    units = font_instance(weight, family)['head'].unitsPerEm
+    return sum(glyph_path(weight, char, family)[1] for char in value) * size / units
 
 
-def count_up(x, y, values, size, color=INK, weight=600, suffix='', delay=.4, tile=False):
+def count_up(x, y, values, size, color=INK, weight=400, suffix='', delay=.4, tile=False, family='serif'):
     unit = ''
     if tile:
-        word = 'repo' if values[0] == 1 else 'repos'
-        unit = f'<defs><g id="unit">{text(0, y, word, size, color, italic=True)}</g></defs>'
+        suffix = 'repo' if values[0] == 1 else 'repos'
+    if suffix:
+        unit = f'<defs><g id="unit-{suffix}">{text(0, y, suffix, size, color, family="serif-italic")}</g></defs>'
 
     def label(numbers):
-        value = ' / '.join(f'{number:,}' for number in numbers) + suffix
-        result = text(x, y, value, size, color, weight=weight)
-        if tile:
-            result += f'<use href="#unit" x="{x+advance(value+" ", size, weight)}"/>'
+        value = ' / '.join(f'{number:,}' for number in numbers)
+        result = text(x, y, value, size, color, family=family, weight=weight)
+        if suffix:
+            offset = advance(value+' ', size, weight, family)
+            result += f'<use href="#unit-{suffix}" x="{x+offset}"/>'
         return result
 
     final = label(values)
@@ -255,8 +261,8 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
     mobile = bool(suffix)
     pad = 28 if mobile else 44
     if mobile:
-        hero = text(pad, 89, 'Ahmad', 43, weight=600)
-        hero += text(pad, 141, 'Syahani.', 43, weight=600)
+        hero = text(pad, 90, 'Ahmad', 59, family='serif')
+        hero += text(pad, 148, 'Syahani.', 59, BLUE, family='serif-italic')
         hero += f'<g transform="translate(236 38) scale(.52)">{portrait}</g>'
         hero += text(pad, 243, 'Frontend & full-stack development', 19)
         hero += text(pad, 279, profile['location'], 15, MUTED)
@@ -264,18 +270,18 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
     else:
         hero = '<circle cx="49" cy="49" r="5" fill="#234dc4"/>'
         hero += text(64, 54, 'FRONTEND & FULL-STACK DEVELOPER', 13, BLUE, weight=600)
-        hero += text(pad, 139, 'Ahmad', 76, weight=600)
-        hero += text(pad, 224, 'Syahani', 76, weight=600)
-        hero += text(pad, 279, 'Web and mobile projects', 24)
-        hero += text(pad, 310, f"From {profile['location']}", 19, MUTED)
+        hero += text(pad, 146, 'Ahmad', 96, family='serif')
+        hero += text(pad, 232, 'Syahani', 96, BLUE, family='serif-italic')
+        hero += text(pad, 292, 'Web and mobile projects', 24)
+        hero += text(pad, 323, f"From {profile['location']}", 19, MUTED)
         hero += text(pad, 370, 'ahmadsyahani.app', 17, BLUE, weight=600)
         hero += f'<g transform="translate(500 39) scale(1.04)">{portrait}</g>'
     card('hero'+suffix, 370 if mobile else 430, hero, width)
 
     # Place the month labels and the legend on separate lines, even in a short final month.
-    size = 29 if mobile else 34
-    title = text(pad, 56, 'Every day,', size)
-    title += text(pad+advance('Every day, ', size), 56, 'in blue', size, accents[0], italic=True)
+    size = 34 if mobile else 39
+    title = text(pad, 56, 'Every day,', size, family='serif')
+    title += text(pad+advance('Every day, ', size, family='serif'), 56, 'in blue', size, accents[0], family='serif-italic')
     graph = motion(title, 'rise', .8)
     columns = (lead + len(days) + 6) // 7
     step = (width-2*pad) / (columns-.2)
@@ -302,9 +308,8 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
     card('heatmap'+suffix, round(legend_y+50), graph, width, css=CHART_CSS)
 
     activity = motion(text(pad, 49, 'THE LAST 12 MONTHS ON GITHUB', 12, MUTED, weight=600), 'fade', 1.9)
-    size = min(34 if mobile else 46, (width-2*pad if mobile else 540) / advance(f"{total:,} contributions", 1))
-    headline = count_up(pad, 103, (total,), size, weight=400, delay=2)
-    headline += text(pad+advance(f'{total:,} ', size), 103, 'contributions', size, italic=True)
+    size = 43 if mobile else 54
+    headline = count_up(pad, 105, (total,), size, suffix='contributions', delay=2)
     activity += motion(headline, 'rise', 2)
     chart_w, chart_h = (width-pad*2, 110) if mobile else (552, 136)
     base = 150 + chart_h
@@ -327,13 +332,13 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
         activity += motion(caption, 'fade', delay)
         if peak:
             label = f'{count:,}'
-            number = count_up(center-advance(label, 13, 600)/2, y-10, (count,), 13, BLUE, delay=delay)
+            number = count_up(center-advance(label, 13, 600)/2, y-10, (count,), 13, BLUE, weight=600, delay=delay, family=None)
             activity += motion(number, 'peak', delay+.76)
 
     streak = stats['current_streak']
     longest = stats['longest_streak']
     metrics = [
-        ((streak,), ' day' if streak == 1 else ' days', 'Current streak', f"Best {longest} day" + ('' if longest == 1 else 's')),
+        ((streak,), 'day' if streak == 1 else 'days', 'Current streak', f"Best {longest} day" + ('' if longest == 1 else 's')),
         ((active, stats['days']), '', 'Days with', 'contributions'),
         ((best,), '', 'Contributions on', 'the busiest day'),
     ]
@@ -343,7 +348,7 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
         x = pad+i*132 if mobile else 642
         y = 352 if mobile else 80+i*94
         delay = 2.6+i*.15
-        metric = count_up(x, y, values, 23 if mobile else 34, weight=400, suffix=unit, delay=delay)
+        metric = count_up(x, y, values, 30 if mobile else 40, suffix=unit, delay=delay)
         if mobile:
             metric += text(x, y+24, label, 13, MUTED) + text(x, y+42, detail, 13, MUTED)
         else:
@@ -380,8 +385,8 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
         </g>"""
         body += motion(text(inset, y, label, 12, foreground, weight=600), 'slide', delay+.35)
         body += motion(motion(arrow, 'nudge', delay+1.3), 'arrow', delay+.5)
-        size = 25 if mobile and count >= 100 else 26 if mobile else 42
-        number = count_up(inset, baseline, (count,), size, foreground, weight=400, delay=delay+.45, tile=True)
+        size = 32 if mobile else 48
+        number = count_up(inset, baseline, (count,), size, foreground, delay=delay+.45, tile=True)
         if count:
             counter = ET.fromstring('<g>'+number+'</g>')
             assert len(counter.findall('g[@class="count-frame"]')) == 18
@@ -391,9 +396,10 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
             body += motion(text(inset, (112 if mobile else 150)+j*20, line, 13 if mobile else 14, foreground), 'rise', delay+.75+j*.1)
         card(name+suffix, tile_height+gutter, motion(body, 'tile', delay), column, None, left, bottom=gutter, css=ROW_CSS)
 
-    size = 29 if mobile else 34
+    size = 34 if mobile else 39
     heading = '<style>@media(prefers-color-scheme:dark){.projects-heading g{fill:#e6edf3}}</style>'
-    title = text(2, 46, 'What I’m', size) + text(2+advance('What I’m ', size), 46, 'building', size, italic=True)
+    title = text(2, 46, 'What I’m', size, family='serif')
+    title += text(2+advance('What I’m ', size, family='serif'), 46, 'building', size, family='serif-italic')
     heading += '<g class="projects-heading">' + motion(title, 'rise', 4.4) + '</g>'
     card('projects-title'+suffix, 64, heading, width, None, css=ROW_CSS)
     for i, name in enumerate(selected):

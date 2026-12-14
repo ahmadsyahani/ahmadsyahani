@@ -2,7 +2,7 @@
 
 Personal GitHub profile for Ahmad Syahani. Visitors can identify Ahmad, inspect public contribution activity, and open featured repositories. Preserve the current GitHub avatar, existing project facts, and links. The avatar is now a black-and-white illustration of a person with glasses; trim white margins with padding and preserve the full hair and face.
 
-The layout uses cool paper, blue contribution charts, and blue, red, and yellow specialty cards. Google Sans Flex is mandatory for headings and prose; monospace is reserved for the ASCII image. Font outlines ensure reliable SVG rendering without remote font requests.
+The layout uses cool paper, blue contribution charts, and blue, red, and yellow specialty cards. Instrument Serif Regular sets the first name, section headings and large numbers. Instrument Serif Italic accents the surname, selected words and units. Google Sans Flex keeps chart labels, project names and descriptions legible at smaller sizes. Monospace is reserved for the ASCII portrait. Font outlines avoid remote font requests.
 
 The user requested another layout revision based on the original Avi Vashishta reference. The structure now follows its compact composition: horizontal introduction and ASCII portrait, full-width contribution calendar, monthly activity summary, three specialty tiles, an unboxed project heading, and three repository cards in one row.
 
