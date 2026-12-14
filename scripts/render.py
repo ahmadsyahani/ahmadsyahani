@@ -2,10 +2,9 @@ import datetime as dt
 import html
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
-import textwrap
+from collections import Counter
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 from functools import lru_cache
@@ -53,36 +52,60 @@ MOTION_CSS = '''
 @keyframes scan{from{opacity:.12;clip-path:inset(0 100% 0 0)}to{opacity:1;clip-path:inset(0)}}
 @keyframes cell{0%{opacity:.12;transform:scale(.3)}9%,100%{opacity:1;transform:scale(1)}}
 @keyframes bar{0%{opacity:.25;transform:scaleY(.025)}18%,100%{opacity:1;transform:scaleY(1)}}
-@keyframes arrive{from{opacity:.35;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
-@keyframes ink{from{opacity:.3}to{opacity:1}}
 @keyframes count-frame{from{visibility:visible}to{visibility:hidden}}
 @keyframes count-final{from{visibility:hidden}to{visibility:visible}}
 .ascii-row{animation:scan .28s ease-out both;transform-box:fill-box}
 .cell{transform-box:fill-box;transform-origin:center;animation:cell 7s cubic-bezier(.16,1,.3,1) infinite both}
 .bar{transform-box:fill-box;transform-origin:center bottom;animation:bar 7s cubic-bezier(.16,1,.3,1) infinite both}
-.card-in{animation:arrive .7s cubic-bezier(.16,1,.3,1) both}
-.ink{animation:ink .65s ease-out both}
-@media(prefers-reduced-motion:reduce){.ascii-row,.cell,.bar,.card-in,.ink{animation:none!important;opacity:1!important;transform:none!important;clip-path:none!important}}
+@media(prefers-reduced-motion:reduce){.ascii-row,.cell,.bar{animation:none!important}}
 @media(prefers-reduced-motion:no-preference){
-    .count-frame{animation:count-frame .08s steps(1,end)}
-    .count-final{animation:count-final .96s steps(1,end) both}
+    .count-frame{animation:count-frame steps(1,end)}
+    .count-final{animation:count-final steps(1,end) both}
+}
+'''
+
+# Timing follows AVIVASHISHTA29's three tiles, heading and project row.
+ROW_CSS = '''
+@keyframes rise{from{opacity:0;transform:translateY(16px)}}
+@keyframes bounce{
+  0%{opacity:0;transform:translateY(90px) scale(.6) rotate(-9deg)}
+  55%{opacity:1;transform:translateY(-10px) scale(1.05) rotate(2deg)}
+  75%{transform:translateY(3px) scale(.98) rotate(-.8deg)}
+  90%{transform:translateY(-1px) scale(1.01) rotate(.2deg)}
+  100%{opacity:1;transform:none}
+}
+@keyframes slide{from{opacity:0;transform:translateX(-26px)}}
+@keyframes arrow{0%{opacity:0;transform:translateX(-30px)}60%{opacity:1;transform:translateX(6px)}}
+@keyframes nudge{50%{transform:translateX(4px)}}
+@keyframes roll{from{transform:translateY(60px)}}
+@keyframes shine{0%{transform:translateX(-260px) skewX(-20deg)}22%,100%{transform:translateX(420px) skewX(-20deg)}}
+@keyframes ripple{from{opacity:.7;transform:scale(.2)}to{opacity:0;transform:scale(2.4)}}
+@media(prefers-reduced-motion:no-preference){
+  .rise{animation:rise .8s cubic-bezier(.2,.7,.2,1) both}
+  .tile{transform-box:fill-box;transform-origin:50% 60%;animation:bounce 1.1s cubic-bezier(.2,.8,.2,1) both}
+  .slide{animation:slide .6s cubic-bezier(.2,.7,.2,1) both}
+  .arrow{animation:arrow .7s cubic-bezier(.2,.7,.2,1) both}
+  .nudge{animation:nudge 1.8s ease-in-out infinite}
+  .roll{animation:roll .8s cubic-bezier(.15,.8,.2,1) both}
+  .shine{animation:shine 5s ease-in-out infinite both}
+  .ripple{transform-box:fill-box;transform-origin:center;animation:ripple 1s ease-out both}
 }
 '''
 
 
-def motion(content, kind='ink', delay=0):
+def motion(content, kind, delay):
     return f'<g class="{kind}" style="animation-delay:{delay:.3f}s">{content}</g>'
 
 
 @lru_cache(maxsize=8)
-def font_instance(weight):
+def font_instance(weight, italic=False):
     font = TTFont(FONT)
-    return instantiateVariableFont(font, {'wght': weight, 'wdth': 100, 'opsz': 24, 'slnt': 0, 'ROND': 25})
+    return instantiateVariableFont(font, {'wght': weight, 'wdth': 100, 'opsz': 24, 'slnt': -10 if italic else 0, 'ROND': 25})
 
 
 @lru_cache(maxsize=4096)
-def glyph_path(weight, character):
-    font = font_instance(weight)
+def glyph_path(weight, character, italic=False):
+    font = font_instance(weight, italic)
     name = font.getBestCmap().get(ord(character), '.notdef')
     glyphs = font.getGlyphSet()
     pen = SVGPathPen(glyphs)
@@ -90,47 +113,63 @@ def glyph_path(weight, character):
     return pen.getCommands(), font['hmtx'][name][0]
 
 
-def text(x, y, value, size=16, color=INK, family=None, extra='', weight=400):
+def text(x, y, value, size=16, color=INK, family=None, extra='', weight=400, italic=False):
     if family == 'monospace':
         return f'<text x="{x}" y="{y}" font-family="Consolas, monospace" font-size="{size}" fill="{color}" {extra}>{html.escape(str(value))}</text>'
     scale = size / font_instance(weight)['head'].unitsPerEm
     cursor, parts = 0, []
     for character in str(value):
-        path, advance = glyph_path(weight, character)
+        path, advance = glyph_path(weight, character, italic)
         if path:
             parts.append(f'<path transform="translate({cursor} 0)" d="{path}"/>')
         cursor += advance
     return f'<g aria-label="{html.escape(str(value), quote=True)}" fill="{color}" transform="translate({x} {y}) scale({scale} {-scale})">{"".join(parts)}</g>'
 
 
-def count_up(x, y, values, size, color=INK, weight=600, suffix='', delay=.4):
+def advance(value, size, weight=400):
+    return sum(glyph_path(weight, char)[1] for char in value) * size / font_instance(weight)['head'].unitsPerEm
+
+
+def count_up(x, y, values, size, color=INK, weight=600, suffix='', delay=.4, tile=False):
+    unit = ''
+    if tile:
+        word = 'repo' if values[0] == 1 else 'repos'
+        unit = f'<defs><g id="unit">{text(0, y, word, size, color, italic=True)}</g></defs>'
+
     def label(numbers):
-        return ' / '.join(f'{number:,}' for number in numbers) + suffix
+        value = ' / '.join(f'{number:,}' for number in numbers) + suffix
+        result = text(x, y, value, size, color, weight=weight)
+        if tile:
+            result += f'<use href="#unit" x="{x+advance(value+" ", size, weight)}"/>'
+        return result
 
-    final = text(x, y, label(values), size, color, weight=weight)
+    final = label(values)
     if not any(values):
-        return final
-    frames = []
-    for step in range(12):
-        numbers = [round(value * step / 12) for value in values]
-        frame = text(x, y, label(numbers), size, color, weight=weight)
-        frames.append(f'<g class="count-frame" aria-hidden="true" visibility="hidden" style="animation-delay:{delay+step*.08:.2f}s">{frame}</g>')
-    return ''.join(frames) + f'<g class="count-final" style="animation-delay:{delay:.2f}s">{final}</g>'
+        return unit + final
+    frames = [unit]
+    steps, duration = (18, 1100) if tile else (12, 960)
+    for step in range(steps):
+        progress = 1 - (1 - step / steps) ** 3 if tile else step / steps
+        numbers = [round(value * progress) for value in values]
+        frame = label(numbers)
+        start = round(step * duration / steps)
+        length = round((step + 1) * duration / steps) - start
+        frames.append(f'<g class="count-frame" aria-hidden="true" visibility="hidden" style="animation-delay:{round(delay*1000)+start}ms;animation-duration:{length}ms">{frame}</g>')
+    return ''.join(frames) + f'<g class="count-final" style="animation-delay:{delay:.3f}s;animation-duration:{duration}ms">{final}</g>'
 
 
-def card(name, height, body, width=880, background=PAPER, left=0, right=0, delay=None):
-    content = f'<g transform="translate({left} 0)"><rect width="{width-left-right}" height="{height-20}" rx="14" fill="{background}"/>{body}</g>'
-    if delay is not None:
-        content = motion(content, 'card-in', delay)
+def card(name, height, body, width=880, background=PAPER, left=0, right=0, bottom=20, css=""):
+    panel = f'<rect width="{width-left-right}" height="{height-bottom}" rx="14" fill="{background}"/>' if background else ''
+    content = f'<g transform="translate({left} 0)">{panel}{body}</g>'
+    css = MOTION_CSS + css
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img">'
            f'<title>{html.escape(name.replace("-", " "))} | Ahmad Syahani</title>'
-           f'<style>{MOTION_CSS}</style>{content}</svg>')
+           f'<style>{css}</style>{content}</svg>')
     ET.fromstring(svg)
     (CARDS / f'{name}.svg').write_text(svg, encoding='utf-8', newline='\n')
     static = CARDS / 'static'
     static.mkdir(exist_ok=True)
-    static_css = '.ascii-row,.cell,.bar,.card-in,.ink{animation:none!important;opacity:1!important;transform:none!important;clip-path:none!important}'
-    still = svg.replace(MOTION_CSS, static_css)
+    still = svg.replace(f'<style>{css}</style>', '')
     (static / f'{name}.svg').write_text(still, encoding='utf-8', newline='\n')
     version = hashlib.sha256(svg.encode('utf-8')).hexdigest()[:10]
     (CARDS / 'versions' / f'{name}-{version}.svg').write_text(svg, encoding='utf-8', newline='\n')
@@ -179,13 +218,24 @@ total = sum(d[1] for d in days)
 active = sum(d[1] > 0 for d in days)
 lead = (dt.date.fromisoformat(days[0][0]).weekday()+1)%7
 by_name = {r['name']: r for r in repos}
-selected = ['ShipX-Delivery', 'Nexa', 'ahmadsyahani.app']
+selected = {
+    'ShipX-Delivery': ('ShipX', ['Customers order from their phones.', 'ShipX plans a route for each round', 'of deliveries.'], ['Orders and', 'delivery routes']),
+    'Nexa': ('Nexa', ['Open campus portals and keep', 'class notes offline in one', 'Flutter app.'], ['Campus portals', 'and offline notes']),
+    'ahmadsyahani.app': ('Website', ['My personal website, built with', 'Next.js and TypeScript.'], ['My personal', 'Next.js site']),
+}
 colors = ['#dce3ee', '#afc4fc', '#7999f0', '#4773e3', '#234dc4']
 stats = summarize_activity(days, dt.datetime.now(dt.timezone.utc).date())
 months = stats['months']
 best = stats['best_day']
-web_repos = sum(repo.get('language') in ('PHP', 'TypeScript') for repo in repos)
-dart_repos = sum(repo.get('language') == 'Dart' for repo in repos)
+languages = Counter(repo['language'] for repo in repos if repo['language'])
+web_repos = languages['PHP'] + languages['TypeScript']
+dart_repos = languages['Dart']
+accents = ['#2f55ff', '#d42f24', '#ffc81a']
+tiles = [
+    ('build', 'BUILD', web_repos, [f"{languages['PHP']} use PHP and {languages['TypeScript']} use TypeScript", 'as their main language.'], [f"{languages['PHP']} PHP and", f"{languages['TypeScript']} TypeScript"]),
+    ('mobile', 'MOBILE', dart_repos, ['Dart projects include Nexa, my', 'Flutter app for campus life.'], ['Dart projects,', 'including Nexa']),
+    ('code', 'EXPLORE', profile['public_repos'], [f'My public projects span {len(languages)}', 'languages on GitHub.'], ['Public projects in', f'{len(languages)} languages']),
+]
 for width, suffix in [(880, ''), (440, '-mobile')]:
     mobile = bool(suffix)
     pad = 28 if mobile else 44
@@ -250,7 +300,7 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
         activity += text(x, chart_y+chart_h+22, dt.date.fromisoformat(month+'-01').strftime('%b'), 10 if mobile else 12, BLUE if peak else MUTED, weight=600 if peak else 400)
         if peak:
             label = f'{count:,}'
-            label_width = sum(glyph_path(600, char)[1] for char in label)*13/font_instance(600)['head'].unitsPerEm
+            label_width = advance(label, 13, 600)
             activity += count_up(x+(bar_step-8-label_width)/2, y-10, (count,), 13, BLUE, delay=.5+i*.075)
     activity += text(pad, 330, f"{stats['start']} to {stats['end']}", 11, MUTED)
     if mobile:
@@ -277,40 +327,67 @@ for width, suffix in [(880, ''), (440, '-mobile')]:
                 activity += '<path d="M662 '+str(y+56)+'H836" stroke="'+colors[0]+'"/>'
     card('activity'+suffix, 489 if mobile else 383, activity, width)
 
-    column = width/3
-    for i,(name,label,headline,description,color,foreground) in enumerate([
-        ('build','BUILD',web_repos,'PHP / TypeScript repos',BLUE,'#ffffff'),
-        ('mobile','MOBILE',dart_repos,'Dart repos','#a52b38','#ffffff'),
-        ('code','EXPLORE',profile['public_repos'],'Public repositories','#f2cc68',INK),
-    ]):
-        inset = 12 if mobile else 25
-        left, right = [(0,10),(5,5),(10,0)][i]
-        body = text(inset, 34 if mobile else 40, label, 11 if mobile else 12, foreground, weight=600)
-        body += count_up(inset, 83 if mobile else 107, (headline,), 30 if mobile else 48, foreground, delay=.45+i*.13)
-        labels = textwrap.wrap(description, 13) if mobile else [description]
-        for line_index,line in enumerate(labels):
-            body += text(inset, (117 if mobile else 146)+line_index*19, line, 12 if mobile else 16, foreground)
-        card(name+suffix, 190 if mobile else 214, body, column, color, left, right, delay=.25+i*.13)
+    column = width / 3
+    gutter = 6 if mobile else 12
+    tile_width = column - 2 * gutter / 3
+    inset = 12 if mobile else 24
+    tile_height = 174 if mobile else 210
+    for i, (name, label, count, description, compact) in enumerate(tiles):
+        delay = 3.1 + i * .25
+        color = accents[i]
+        foreground = '#111111' if i == 2 else '#ffffff'
+        left = i * gutter / 3
+        y = 30 if mobile else 38
+        baseline = 80 if mobile else 112
+        arrow = f'<path d="M{tile_width-inset-12} {y-4}h11m-4 -4 4 4-4 4" fill="none" stroke="{foreground}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+        panel = f'<rect width="{tile_width}" height="{tile_height}" rx="14"/>'
+        body = f"""<defs>
+          <clipPath id="panel">{panel}</clipPath>
+          <clipPath id="slot"><rect y="{baseline-50}" width="{tile_width}" height="62"/></clipPath>
+          <linearGradient id="light"><stop stop-color="white" stop-opacity="0"/><stop offset=".5" stop-color="white" stop-opacity=".35"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+        </defs>
+        <g clip-path="url(#panel)" fill="{color}">
+          {panel}
+          <circle class="ripple" style="animation-delay:{delay+.5:.2f}s" cx="{tile_width-40}" cy="{tile_height-40}" r="60" fill="none" stroke="{foreground}" stroke-opacity=".5" stroke-width="2" opacity="0"/>
+          <rect class="shine" style="animation-delay:{delay+1.4:.2f}s" y="-20" width="90" height="{tile_height+40}" fill="url(#light)" transform="translate(-260 0)"/>
+        </g>"""
+        body += motion(text(inset, y, label, 12, foreground, weight=600), 'slide', delay+.35)
+        body += motion(motion(arrow, 'nudge', delay+1.3), 'arrow', delay+.5)
+        size = 25 if mobile and count >= 100 else 26 if mobile else 42
+        number = count_up(inset, baseline, (count,), size, foreground, weight=400, delay=delay+.45, tile=True)
+        if count:
+            counter = ET.fromstring('<g>'+number+'</g>')
+            assert len(counter.findall('g[@class="count-frame"]')) == 18
+            assert counter.find('g[@class="count-final"]/g').get('aria-label') == f'{count:,}'
+        body += '<g clip-path="url(#slot)">' + motion(number, 'roll', delay+.45) + '</g>'
+        for j, line in enumerate(compact if mobile else description):
+            body += motion(text(inset, (112 if mobile else 150)+j*20, line, 13 if mobile else 14, foreground), 'rise', delay+.75+j*.1)
+        card(name+suffix, tile_height+gutter, motion(body, 'tile', delay), column, None, left, bottom=gutter, css=ROW_CSS)
 
+    size = 29 if mobile else 34
     heading = '<style>@media(prefers-color-scheme:dark){.projects-heading g{fill:#e6edf3}}</style>'
-    heading += '<g class="projects-heading">' + text(0, 43, 'What I’m building', 29 if mobile else 34, weight=600) + '</g>'
-    card('projects-title'+suffix, 83, heading, width, 'none')
-    for i,name in enumerate(selected):
+    title = text(2, 46, 'What I’m', size) + text(2+advance('What I’m ', size), 46, 'building', size, italic=True)
+    heading += '<g class="projects-heading">' + motion(title, 'rise', 4.4) + '</g>'
+    card('projects-title'+suffix, 64, heading, width, None, css=ROW_CSS)
+    for i, name in enumerate(selected):
         repo = by_name[name]
-        inset = 12 if mobile else 25
-        left, right = [(0,10),(5,5),(10,0)][i]
-        body = text(inset, 35 if mobile else 41, repo['language'] or 'Repository', 14 if mobile else 13, BLUE)
-        title_lines = [{'ShipX-Delivery':'ShipX', 'Nexa':'Nexa', 'ahmadsyahani.app':'Website'}[name]] if mobile else [name]
-        for j,line in enumerate(title_lines):
-            body += text(inset, (78 if mobile else 89)+j*24, line, 20 if mobile else 23, weight=600)
-        description = repo.get('description') or f"{repo['language'] or 'Code'} project by @{USER}."
-        wrapped = {'ShipX-Delivery':['POS &', 'delivery'], 'Nexa':['Dart', 'project'], 'ahmadsyahani.app':['Personal', 'website']}[name] if mobile else textwrap.wrap(description, 27)
-        desc_top = 119 if mobile else 128
-        for j, line in enumerate(wrapped):
-            body += text(inset, desc_top+j*23, line, 16 if mobile else 15, MUTED)
-        if not mobile:
-            body += text(inset, 240, f"{repo['stargazers_count']} stars", 13, MUTED)
-        card('repo-'+name+suffix, 204 if mobile else 288, body, column, PAPER, left, right, delay=.35+i*.13)
+        short, description, compact = selected[name]
+        height = 156 if mobile else 176
+        left = i * gutter / 3
+        y = 32 if mobile else 39
+        body = f'<rect x="{inset}" y="{y-9}" width="8" height="8" rx="2" fill="{accents[i]}"/>'
+        body += text(inset+16, y, short if mobile else name, 16 if mobile else 18, weight=600)
+        for j, line in enumerate(compact if mobile else description):
+            body += text(inset, (62 if mobile else 72)+j*21, line, 13 if mobile else 14, '#353940')
+        stars = repo['stargazers_count']
+        meta = repo['language'] or 'Repository'
+        if stars:
+            meta += f'  ·  {stars} star' + ('s' if stars != 1 else '')
+        elif repo.get('homepage'):
+            meta += '  ·  Website'
+        body += text(inset, height-24, meta, 12, MUTED)
+        card('repo-'+name+suffix, height+gutter, motion(body, 'rise', 4.6+i*.12), column,
+             '#f3f3f1', left, column-tile_width-left, bottom=gutter, css=ROW_CSS)
 
 
 def picture(name, alt, link=None, width='100%', newline=True):
@@ -331,7 +408,7 @@ for name,alt,link in [('build',f'{web_repos} PHP or TypeScript repositories',f'h
 readme += '<br>\n'
 readme += picture('projects-title', 'What I’m building. Selected repositories.')
 for name in selected:
-    readme += picture('repo-'+name, name+' repository', f'https://github.com/{USER}/{name}', '33.333%', False)
+    readme += picture('repo-'+name, name+'. '+' '.join(selected[name][1]), f'https://github.com/{USER}/{name}', '33.333%', False)
 readme += '\n'
 readme += '\n</div>\n\n<p align="center"><a href="https://ahmadsyahani.app">Website</a> &nbsp;/&nbsp; <a href="https://github.com/ahmadsyahani">GitHub</a> &nbsp;/&nbsp; <a href="./STATIC.md">Pause animations / Static view</a></p>\n'
 (ROOT / 'README.md').write_text(readme, encoding='utf-8')
